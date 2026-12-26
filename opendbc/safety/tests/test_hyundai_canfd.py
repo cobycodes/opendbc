@@ -186,6 +186,31 @@ class TestHyundaiCanfdAngleSteering(TestHyundaiCanfdBase, common.AngleSteeringSa
   def get_vm(self, car_name):
     return VehicleModel(CarInterface.get_non_essential_params(car_name))
 
+  # Angle steering does not use torque — override inherited torque tests
+  def test_steer_safety_check(self):
+    pass
+
+  def test_non_realtime_limit_up(self):
+    pass
+
+  def test_steer_req_bit(self):
+    pass
+
+  def test_steer_req_bit_frames(self):
+    pass
+
+  def test_steer_req_bit_multi_invalid(self):
+    pass
+
+  def test_steer_req_bit_realtime(self):
+    pass
+
+  def test_against_torque_driver(self):
+    pass
+
+  def test_realtime_limits(self):
+    pass
+
   def test_angle_cmd_when_enabled(self):
     # We properly test lateral acceleration and jerk below
     pass
@@ -523,31 +548,6 @@ class TestHyundaiCanfdLKASteeringAltAngle(TestHyundaiCanfdAngleSteering):
   STEER_MSG = "LKAS_ALT"
   GAS_MSG = ("ACCELERATOR_BRAKE_ALT", "ACCELERATOR_PEDAL_PRESSED")
 
-  # Angle steering does not use torque — override inherited torque tests
-  def test_steer_safety_check(self):
-    pass
-
-  def test_non_realtime_limit_up(self):
-    pass
-
-  def test_steer_req_bit(self):
-    pass
-
-  def test_steer_req_bit_frames(self):
-    pass
-
-  def test_steer_req_bit_multi_invalid(self):
-    pass
-
-  def test_steer_req_bit_realtime(self):
-    pass
-
-  def test_against_torque_driver(self):
-    pass
-
-  def test_realtime_limits(self):
-    pass
-
 
 class TestHyundaiCanfdLKASteeringLongEV(HyundaiLongitudinalBase, TestHyundaiCanfdLKASteeringEV):
 
@@ -703,6 +703,16 @@ class Seltos2027ButtonsMixin:
   def _lkas_button_msg(self, enabled):
     return self.packer.make_can_msg_safety("LDA_BUTTON_ALT", self.PT_BUS, {"LDA_BTN": enabled})
 
+  def test_button_msgs_monitored(self):
+    # a stuck counter must be caught on LDA_BUTTON_ALT and on the stock button message this configuration uses
+    from opendbc.safety.tests.common import make_msg
+    alt_buttons = bool(self.SAFETY_PARAM & HyundaiSafetyFlags.CANFD_ALT_BUTTONS)
+    for addr, length, monitored in ((0x10b, 16, True), (0x1aa, 16, alt_buttons), (0x1cf, 8, not alt_buttons)):
+      self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM)
+      self.safety.init_tests()
+      results = [self._rx(make_msg(self.PT_BUS, addr, length)) for _ in range(20)]
+      self.assertEqual(not monitored, results[-1], hex(addr))
+
 
 class TestHyundaiCanfdLFASteeringCCNCSeltos2027(Seltos2027ButtonsMixin, TestHyundaiCanfdLFASteeringCCNC):
   # ACCELERATOR_BRAKE_ALT carries a 7-bit counter at bit 17, steering wheel buttons are on LDA_BUTTON_ALT
@@ -791,6 +801,46 @@ class TestHyundaiCanfdLFASteeringLongCCNCSeltos2027(Seltos2027ButtonsMixin, Test
   GAS_MSG = ("ACCELERATOR_BRAKE_ALT", "ACCELERATOR_PEDAL_PRESSED")
   SCC_BUS = 2
   EXTRA_SAFETY_PARAM = HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_COUNTER_7BIT | HyundaiSafetyFlags.CANFD_LDA_BUTTON_ALT
+
+
+class TestHyundaiCanfdLFASteeringLongAltButtonsCCNCSeltos2027(TestHyundaiCanfdLFASteeringLongCCNCSeltos2027):
+  EXTRA_SAFETY_PARAM = TestHyundaiCanfdLFASteeringLongCCNCSeltos2027.EXTRA_SAFETY_PARAM | HyundaiSafetyFlags.CANFD_ALT_BUTTONS
+
+
+class TestHyundaiCanfdLFAAltAngleSteeringCCNCSeltos2027(TestHyundaiCanfdAngleSteering, TestHyundaiCanfdLFASteeringCCNCSeltos2027):
+  # angle steering through LFA_ALT (0xCB), sent directly to the MDPS
+  STEER_MSG = "LFA_ALT"
+  TX_MSGS = [[0xCB, 0], [0x12A, 0], [0x1E0, 0], [0x1CF, 2], [0x7C4, 2]]
+
+  @property
+  def SAFETY_PARAM(self):
+    return HyundaiSafetyFlags.CANFD_ANGLE_STEERING | HyundaiSafetyFlags.CCNC | self.EXTRA_SAFETY_PARAM
+
+  def _lfa_alt_msg(self, angle: float, state: int, gain: float = 0.0):
+    values = {"ADAS_StrAnglReqVal": angle, "ADAS_ActvACILvl2Sta": state, "ADAS_ACIAnglTqRedcGainVal": gain}
+    return self.packer.make_can_msg_safety(self.STEER_MSG, self.STEER_BUS, values)
+
+  def _angle_cmd_msg(self, angle: float, enabled: bool, increment_timer: bool = True, gain: float = 0.0):
+    if increment_timer:
+      self.safety.set_timer(self.cnt_angle_cmd * int(1e6 / self.LATERAL_FREQUENCY))
+      self.__class__.cnt_angle_cmd += 1
+    return self._lfa_alt_msg(angle, 2 if enabled else 1, gain)
+
+  def test_only_active_state_steers(self):
+    # any state other than ACTIVE is not steering: the angle must match the measured angle, even with controls allowed
+    self._reset_angle_measurement(0)
+    for state in range(16):
+      for controls_allowed in (True, False):
+        self.safety.set_controls_allowed(controls_allowed)
+        self._set_prev_desired_angle(0)
+        self.assertEqual(state == 2 and controls_allowed, self._tx(self._lfa_alt_msg(1, state)), f"{state=} {controls_allowed=}")
+        self.safety.set_controls_allowed(controls_allowed)
+        self._set_prev_desired_angle(0)
+        self.assertEqual(state != 2 or controls_allowed, self._tx(self._lfa_alt_msg(0, state)), f"{state=} {controls_allowed=}")
+
+
+class TestHyundaiCanfdLFAAltAngleSteeringAltButtonsCCNCSeltos2027(TestHyundaiCanfdLFAAltAngleSteeringCCNCSeltos2027):
+  EXTRA_SAFETY_PARAM = TestHyundaiCanfdLFAAltAngleSteeringCCNCSeltos2027.EXTRA_SAFETY_PARAM | HyundaiSafetyFlags.CANFD_ALT_BUTTONS
 
 
 if __name__ == "__main__":
