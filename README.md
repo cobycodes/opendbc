@@ -207,3 +207,11 @@ In addition to the standard bounties, we also offer higher value bounties for mo
 ## Come work with us -- [comma.ai/jobs](https://comma.ai/jobs)
 
 comma is hiring engineers to work on opendbc and [openpilot](https://github.com/commaai/openpilot). We love hiring contributors.
+
+---
+
+### clempilot
+
+This copy of opendbc is used by [clempilot](https://github.com/cobycodes/openpilot), a personal project for a 2027 Kia Seltos. It is a fork of [sunnypilot/opendbc](https://github.com/sunnypilot/opendbc) and [commaai/opendbc](https://github.com/commaai/opendbc).
+
+This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use. See [LICENSE.md](LICENSE.md).
