@@ -26,8 +26,8 @@ ANGLE_MODEL_MASK = 0xF
 
 
 class HyundaiAngleSteeringModel:
-  BASELINE = 0                    # fallback: uses KIA_SPORTAGE_HEV_2026 (most conservative)
-  KIA_SPORTAGE_HEV_2026 = 1      # baseline vehicle
+  BASELINE = 0                    # fallback: uses KIA_SELTOS_2027 (most conservative)
+  KIA_SPORTAGE_HEV_2026 = 1
   HYUNDAI_IONIQ_5_PE = 2
   KIA_EV6_2025 = 3
   KIA_EV9 = 4
@@ -37,6 +37,7 @@ class HyundaiAngleSteeringModel:
   KIA_SORENTO_HEV_4TH_LFA2 = 8
   GENESIS_GV70_E_2ND_GEN = 9
   HYUNDAI_AZERA_HEV_7TH = 10
+  KIA_SELTOS_2027 = 11           # baseline vehicle
 
 
 # Mapping from CAR platform name → angle steering model ID.
@@ -53,6 +54,7 @@ ANGLE_STEERING_MODEL_BY_CAR: dict[str, int] = {
   "KIA_SORENTO_HEV_4TH_GEN_LFA2":      HyundaiAngleSteeringModel.KIA_SORENTO_HEV_4TH_LFA2,
   "GENESIS_GV70_ELECTRIFIED_2ND_GEN":   HyundaiAngleSteeringModel.GENESIS_GV70_E_2ND_GEN,
   "HYUNDAI_AZERA_HEV_7TH_GEN":         HyundaiAngleSteeringModel.HYUNDAI_AZERA_HEV_7TH,
+  "KIA_SELTOS_2027":                    HyundaiAngleSteeringModel.KIA_SELTOS_2027,
 }
 
 

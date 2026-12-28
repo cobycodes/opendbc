@@ -88,6 +88,7 @@ class HyundaiSafetyFlags(IntFlag):
   CANFD_LKA_STEER_MSG_ALT = 128
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
+  CANFD_LDA_BUTTON_ALT = 8192
 
 
 # Hyundai/Kia/Genesis SCC (Smart Cruise Control) and steering architecture:
@@ -541,6 +542,11 @@ class CAR(Platforms):
     [HyundaiCarDocs("Kia Seltos 2021", car_parts=CarParts.common([CarHarness.hyundai_a]))],
     CarSpecs(wheelbase=2.63, steerRatio=14.56),
     flags=HyundaiFlags.CHECKSUM_CRC8,
+  )
+  KIA_SELTOS_2027 = HyundaiCanFDPlatformConfig(
+    [HyundaiCarDocs("Kia Seltos 2027", car_parts=CarParts.common([CarHarness.hyundai_n]))],
+    CarSpecs(wheelbase=2.69, steerRatio=13.6),
+    dbc_dict={Bus.pt: "hyundai_canfd_seltos_generated"},
   )
   KIA_SPORTAGE_5TH_GEN = HyundaiCanFDPlatformConfig(
     [

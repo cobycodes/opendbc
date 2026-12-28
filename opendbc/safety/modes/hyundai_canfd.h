@@ -50,6 +50,11 @@
   HYUNDAI_CANFD_COMMON_RX_CHECKS(pt_bus)                                                                                                         \
   {.msg = {{0x1aa, (pt_bus), 16, 50U, .ignore_checksum = true, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
+// Kia Seltos 2027 (ICE): the gas message has a 7-bit counter, and 0x10b carries the steering wheel cruise + LKAS buttons
+#define HYUNDAI_CANFD_LDA_BUTTON_ALT_RX_CHECKS(pt_bus)                                                                   \
+  {.msg = {{0x100, (pt_bus), 32, 100U, .max_counter = 0x7fU, .ignore_quality_flag = true}, { 0 }, { 0 }}},               \
+  {.msg = {{0x10b, (pt_bus), 16, 25U, .ignore_checksum = true, .max_counter = 0x7fU, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
+
 // SCC_CONTROL (from ADAS unit or camera)
 #define HYUNDAI_CANFD_SCC_ADDR_CHECK(scc_bus)                                                                            \
   {.msg = {{0x1a0, (scc_bus), 32, 50U, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
@@ -62,6 +67,9 @@ static uint8_t hyundai_canfd_get_counter(const CANPacket_t *msg) {
   uint8_t ret = 0;
   if (GET_LEN(msg) == 8U) {
     ret = msg->data[1] >> 4;
+  } else if (safety_setup.hyundai_canfd_lda_button_alt && ((msg->addr == 0x100U) || (msg->addr == 0x10bU))) {
+    // 7-bit counter at bit 17 (bit 16 is constant)
+    ret = msg->data[2] >> 1;
   } else {
     ret = msg->data[2];
   }
@@ -87,7 +95,10 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
   }
 
   // cruise buttons
-  const unsigned int button_addr = safety_setup.hyundai_canfd_alt_buttons ? 0x1aaU : 0x1cfU;
+  unsigned int button_addr = safety_setup.hyundai_canfd_alt_buttons ? 0x1aaU : 0x1cfU;
+  if (safety_setup.hyundai_canfd_lda_button_alt) {
+    button_addr = 0x10bU;
+  }
   if (msg_matches(msg, button_addr, pt_bus)) {
     bool main_button = false;
     uint8_t cruise_button = 0U;
@@ -95,6 +106,11 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *msg) {
       cruise_button = msg->data[2] & 0x7U;
       main_button = GET_BIT(msg, 19U);
       safety.mads_button_press = GET_BIT(msg, 23U) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
+    } else if (msg_matches(msg, 0x10bU, pt_bus)) {
+      // same layout as 0x1cf, shifted by 8 bytes
+      cruise_button = msg->data[10] & 0x7U;
+      main_button = GET_BIT(msg, 83U);
+      safety.mads_button_press = GET_BIT(msg, 87U) ? MADS_BUTTON_PRESSED : MADS_BUTTON_NOT_PRESSED;
     } else {
       cruise_button = (msg->data[4] >> 4) & 0x7U;
       main_button = GET_BIT(msg, 34U);
@@ -219,6 +235,12 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
         violation = true;
       }
 
+      // never request more than the MDPS accepts. The vehicle model alone allows more than this at low speed
+      if (safety_setup.hyundai_canfd_lfa_alt_steer && steer_angle_req &&
+          safety_max_limit_check(desired_angle, HYUNDAI_CANFD_ANGLE_STEERING_LIMITS_LFA_ALT.max_angle, -HYUNDAI_CANFD_ANGLE_STEERING_LIMITS_LFA_ALT.max_angle)) {
+        violation = true;
+      }
+
       const AngleSteeringLimits *angle_limits = safety_setup.hyundai_canfd_lfa_alt_steer ? &HYUNDAI_CANFD_ANGLE_STEERING_LIMITS_LFA_ALT : &HYUNDAI_CANFD_ANGLE_STEERING_LIMITS;
       if (steer_angle_cmd_checks_vm(desired_angle, steer_angle_req, *angle_limits, *HYUNDAI_STEERING_PARAMS) || violation) {
         tx = false;
@@ -290,6 +312,7 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
 static safety_config hyundai_canfd_init(uint16_t param) {
   const uint16_t HYUNDAI_PARAM_CANFD_LKA_STEER_MSG_ALT = 128;
   const uint16_t HYUNDAI_PARAM_CANFD_ALT_BUTTONS = 32;
+  const uint16_t HYUNDAI_PARAM_CANFD_LDA_BUTTON_ALT = 8192;
 
   static const CanMsg HYUNDAI_CANFD_LKA_STEER_MSG_TX_MSGS[] = {
     HYUNDAI_CANFD_LKA_STEER_MSG_COMMON_TX_MSGS(0, 1)
@@ -363,6 +386,8 @@ static safety_config hyundai_canfd_init(uint16_t param) {
                                              safety_setup.hyundai_canfd_angle_steering && !safety_setup.hyundai_canfd_lka_steer_msg &&
                                              safety_setup.hyundai_camera_scc && safety_setup.hyundai_ccnc;
 
+  safety_setup.hyundai_canfd_lda_button_alt = GET_FLAG(param, HYUNDAI_PARAM_CANFD_LDA_BUTTON_ALT);
+
   const bool ice_gas = !safety_setup.hyundai_ev_gas_signal && !safety_setup.hyundai_hybrid_gas_signal;
 
   safety_config ret;
@@ -419,7 +444,23 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         {0xEA,  2, 24, .check_relay = true},  // MDPS
       };
 
-      if (safety_setup.hyundai_canfd_alt_buttons) {
+      static const RxCheck hyundai_canfd_lda_button_alt_long_rx_checks[] = {
+        HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(0)
+        HYUNDAI_CANFD_LDA_BUTTON_ALT_RX_CHECKS(0)
+      };
+
+      static const RxCheck hyundai_canfd_alt_buttons_lda_button_alt_long_rx_checks[] = {
+        HYUNDAI_CANFD_ALT_BUTTONS_RX_CHECKS(0)
+        HYUNDAI_CANFD_LDA_BUTTON_ALT_RX_CHECKS(0)
+      };
+
+      if (safety_setup.hyundai_canfd_lda_button_alt) {
+        if (safety_setup.hyundai_canfd_alt_buttons) {
+          SET_RX_CHECKS(hyundai_canfd_alt_buttons_lda_button_alt_long_rx_checks, ret);
+        } else {
+          SET_RX_CHECKS(hyundai_canfd_lda_button_alt_long_rx_checks, ret);
+        }
+      } else if (safety_setup.hyundai_canfd_alt_buttons) {
         if (ice_gas) {
           SET_RX_CHECKS(hyundai_canfd_alt_buttons_long_ice_rx_checks, ret);
         } else {
@@ -592,7 +633,25 @@ static safety_config hyundai_canfd_init(uint16_t param) {
         SET_TX_MSGS(hyundai_canfd_lfa_steering_camera_scc_tx_msgs, ret);
       }
 
-      if (safety_setup.hyundai_canfd_alt_buttons) {
+      static const RxCheck hyundai_canfd_lda_button_alt_rx_checks[] = {
+        HYUNDAI_CANFD_STD_BUTTONS_RX_CHECKS(0)
+        HYUNDAI_CANFD_LDA_BUTTON_ALT_RX_CHECKS(0)
+        HYUNDAI_CANFD_SCC_ADDR_CHECK(2)
+      };
+
+      static const RxCheck hyundai_canfd_alt_buttons_lda_button_alt_rx_checks[] = {
+        HYUNDAI_CANFD_ALT_BUTTONS_RX_CHECKS(0)
+        HYUNDAI_CANFD_LDA_BUTTON_ALT_RX_CHECKS(0)
+        HYUNDAI_CANFD_SCC_ADDR_CHECK(2)
+      };
+
+      if (safety_setup.hyundai_canfd_lda_button_alt) {
+        if (safety_setup.hyundai_canfd_alt_buttons) {
+          SET_RX_CHECKS(hyundai_canfd_alt_buttons_lda_button_alt_rx_checks, ret);
+        } else {
+          SET_RX_CHECKS(hyundai_canfd_lda_button_alt_rx_checks, ret);
+        }
+      } else if (safety_setup.hyundai_canfd_alt_buttons) {
         if (ice_gas) {
           SET_RX_CHECKS(hyundai_canfd_alt_buttons_ice_rx_checks, ret);
         } else {

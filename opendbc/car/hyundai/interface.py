@@ -88,6 +88,9 @@ class CarInterface(CarInterfaceBase):
       if ret.flags & HyundaiFlags.CANFD_CAMERA_SCC:
         ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CAMERA_SCC.value
 
+      if candidate == CAR.KIA_SELTOS_2027:
+        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_LDA_BUTTON_ALT.value
+
     else:
       # Shared configuration for non CAN-FD cars
       ret.alphaLongitudinalAvailable = not (ret.flags & (HyundaiFlags.LEGACY | HyundaiFlags.UNSUPPORTED_LONGITUDINAL))

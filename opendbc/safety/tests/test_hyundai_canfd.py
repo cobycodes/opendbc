@@ -858,5 +858,163 @@ class TestHyundaiCanfdLFASteeringCCNCRadarLong(TestHyundaiCanfdLFASteeringLongBa
   def tearDown(self):
     self.safety.set_current_safety_param_sp(0)
 
+
+class Seltos2027Base(TestHyundaiCanfdBase):
+  # ACCELERATOR_BRAKE_ALT carries a 7-bit counter at bit 17, steering wheel buttons are on LDA_BUTTON_ALT
+  DBC = "hyundai_canfd_seltos_generated"
+  GAS_MSG = ("ACCELERATOR_BRAKE_ALT", "ACCELERATOR_PEDAL_PRESSED")
+  EXTRA_SAFETY_PARAM = HyundaiSafetyFlags.CAMERA_SCC | HyundaiSafetyFlags.CANFD_LDA_BUTTON_ALT
+
+  @classmethod
+  def setUpClass(cls):
+    super().setUpClass()
+    if cls.__name__ == "Seltos2027Base":
+      raise unittest.SkipTest
+
+  # steering wheel buttons are received on LDA_BUTTON_ALT, button sends still use the stock message
+  def _button_msg(self, buttons, main_button=0, bus=None):
+    if bus is not None:
+      return super()._button_msg(buttons, main_button, bus)
+    values = {"CRUISE_BUTTONS": buttons, "ADAPTIVE_CRUISE_MAIN_BTN": main_button}
+    return self.packer.make_can_msg_safety("LDA_BUTTON_ALT", self.PT_BUS, values)
+
+  def _lkas_button_msg(self, enabled):
+    return self.packer.make_can_msg_safety("LDA_BUTTON_ALT", self.PT_BUS, {"LDA_BTN": enabled})
+
+  def test_button_msgs_monitored(self):
+    # a stuck counter must be caught on LDA_BUTTON_ALT and on the stock button message this configuration uses
+    alt_buttons = bool(self.EXTRA_SAFETY_PARAM & HyundaiSafetyFlags.CANFD_ALT_BUTTONS)
+    for addr, length, monitored in ((0x10b, 16, True), (0x1aa, 16, alt_buttons), (0x1cf, 8, not alt_buttons)):
+      self._reset_safety_hooks()
+      results = [self._rx(common.make_msg(self.PT_BUS, addr, length)) for _ in range(20)]
+      self.assertEqual(not monitored, results[-1], hex(addr))
+
+
+class TestHyundaiCanfdLFAAltAngleSeltos2027(Seltos2027Base, HyundaiCanfdLFAAltAngleBase):
+  # angle steering through LFA_ALT (0xCB), straight to the MDPS
+  def _lfa_alt_msg(self, angle: float, state: int, gain: float = 0.0):
+    values = {"ADAS_StrAnglReqVal": angle, "ADAS_ActvACILvl2Sta": state, "ADAS_ACIAnglTqRedcGainVal": gain}
+    return self.packer.make_can_msg_safety(self.STEER_MSG, self.STEER_BUS, values)
+
+  def test_max_angle_175(self):
+    # the MDPS faults above ~175 deg. Standing still, so the lateral accel limit is far away
+    self._reset_speed_measurement(0)
+    for sign in (-1, 1):
+      for angle, allowed in ((174.9, True), (175.0, True), (175.1, False), (180, False), (360, False)):
+        self._reset_angle_measurement(sign * angle)
+        self.safety.set_controls_allowed(True)
+        self._set_prev_desired_angle(sign * angle)  # so only the cap can reject it, not the rate limit
+        self.assertEqual(allowed, self._tx(self._lfa_alt_msg(sign * angle, 2)), sign * angle)
+
+  def test_only_active_state_steers(self):
+    # any state other than ACTIVE is not steering: the angle must match the measured angle, even with controls allowed
+    self._reset_angle_measurement(0)
+    for state in range(16):
+      for controls_allowed in (True, False):
+        self.safety.set_controls_allowed(controls_allowed)
+        self._set_prev_desired_angle(0)
+        self.assertEqual(state == 2 and controls_allowed, self._tx(self._lfa_alt_msg(1, state)), f"{state=} {controls_allowed=}")
+        self.safety.set_controls_allowed(controls_allowed)
+        self._set_prev_desired_angle(0)
+        self.assertEqual(state != 2 or controls_allowed, self._tx(self._lfa_alt_msg(0, state)), f"{state=} {controls_allowed=}")
+
+  def test_stock_cruise_buttons_ignored(self):
+    for alt_buttons in (False, True):
+      param = self.SAFETY_PARAM | (HyundaiSafetyFlags.CANFD_ALT_BUTTONS if alt_buttons else 0)
+      self.safety.set_safety_hooks(self.SAFETY_MODEL, param)
+      self.safety.init_tests()
+      stock_msg = "CRUISE_BUTTONS_ALT" if alt_buttons else "CRUISE_BUTTONS"
+      self._rx(self.packer.make_can_msg_safety(stock_msg, self.PT_BUS, {"CRUISE_BUTTONS": hyundai_common.Buttons.SET}))
+      self._rx(self._pcm_status_msg(True))
+      self.assertFalse(self.safety.get_controls_allowed())
+
+      self._rx(self._pcm_status_msg(False))
+      self._rx(self._button_msg(hyundai_common.Buttons.SET))
+      self._rx(self._pcm_status_msg(True))
+      self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_buttons_raw_bits(self):
+    from opendbc.safety.tests.common import make_msg
+    # recorded idle frame with byte 10 set as captured: RES bit 80, SET bit 81, CANCEL bit 82, MAIN bit 83
+    for byte10 in (0x01, 0x02, 0x04, 0x08):
+      self.safety.init_tests()
+      dat = bytearray.fromhex("9732bb00000000000000002000000000")
+      dat[10] = byte10
+      self.assertTrue(self._rx(make_msg(self.PT_BUS, 0x10b, 16, bytes(dat))))
+      self._rx(self._pcm_status_msg(True))
+      self.assertTrue(self.safety.get_controls_allowed(), hex(byte10))
+
+  def test_stock_lda_button_ignored(self):
+    self.safety.set_mads_params(True, False, False)
+    for enabled in (True, False):
+      self._rx(self.packer.make_can_msg_safety("CRUISE_BUTTONS", self.PT_BUS, {"LDA_BTN": enabled}))
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+
+  def test_counter_7bit_rollover(self):
+    self.safety.set_controls_allowed(True)
+    for _ in range(300):
+      self.assertTrue(self._rx(self._user_gas_msg(0)))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def test_lda_button_alt_recorded_frames(self):
+    from opendbc.safety.tests.common import make_msg
+    frames = ["9732bb00000000000000002000000000", "2cf2bd00000000000000002000000000", "45b2bf00000000000000002000000000",
+              "4d8ac100000000000000002000000000", "24cac300000000000000002000000000", "9f0ac500000000000000002000000000"]
+    for frame in frames:
+      self.assertTrue(self._rx(make_msg(self.PT_BUS, 0x10b, 16, bytes.fromhex(frame))))
+
+  def test_lda_button_alt_counter_rollover(self):
+    for _ in range(300):
+      self.assertTrue(self._rx(self._lkas_button_msg(False)))
+
+  def test_lda_button_alt_with_alt_buttons(self):
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM | HyundaiSafetyFlags.CANFD_ALT_BUTTONS)
+    self.safety.init_tests()
+    self.safety.set_mads_params(True, False, False)
+    self.assertTrue(self._rx(self.packer.make_can_msg_safety("CRUISE_BUTTONS_ALT", self.PT_BUS, {"LDA_BTN": 1})))
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+    self._rx(self._lkas_button_msg(True))
+    self._rx(self._lkas_button_msg(False))
+    self.assertTrue(self.safety.get_controls_allowed_lateral())
+
+  def test_lda_button_alt_requires_flag(self):
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM & ~HyundaiSafetyFlags.CANFD_LDA_BUTTON_ALT)
+    self.safety.init_tests()
+    self.safety.set_mads_params(True, False, False)
+    self._rx(self._lkas_button_msg(True))
+    self._rx(self._lkas_button_msg(False))
+    self.assertFalse(self.safety.get_controls_allowed_lateral())
+
+  def test_counter_7bit_requires_flag(self):
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, self.SAFETY_PARAM & ~HyundaiSafetyFlags.CANFD_LDA_BUTTON_ALT)
+    self.safety.init_tests()
+    self.assertFalse(all(self._rx(self._user_gas_msg(0)) for _ in range(10)))
+
+
+class TestHyundaiCanfdLFAAltAngleAltButtonsSeltos2027(TestHyundaiCanfdLFAAltAngleSeltos2027):
+  EXTRA_SAFETY_PARAM = Seltos2027Base.EXTRA_SAFETY_PARAM | HyundaiSafetyFlags.CANFD_ALT_BUTTONS
+
+
+class TestHyundaiCanfdLFAAltAngleLongSeltos2027(Seltos2027Base, TestHyundaiCanfdLFAAltAngleLong):
+  pass
+
+
+class TestHyundaiCanfdLFAAltAngleLongAltButtonsSeltos2027(TestHyundaiCanfdLFAAltAngleLongSeltos2027):
+  EXTRA_SAFETY_PARAM = Seltos2027Base.EXTRA_SAFETY_PARAM | HyundaiSafetyFlags.CANFD_ALT_BUTTONS
+
+
+class TestHyundaiCanfdLFASteeringCCNCAngleSeltos2027(Seltos2027Base, TestHyundaiCanfdLKASteeringAltAngle):
+  # angle steering through LFA (0x12A), when the camera doesn't send LFA_ALT
+  TX_MSGS = [[0x12A, 0], [0x1E0, 0], [0x1CF, 2], [0x161, 0], [0x162, 0], [0xEA, 2]]
+  RELAY_MALFUNCTION_ADDRS = {0: (0x12A, 0x1E0, 0x161, 0x162), 2: (0xEA,)}
+  FWD_BLACKLISTED_ADDRS = {0: [0xEA], 2: [0x12A, 0x1E0, 0x161, 0x162]}
+  PT_BUS = 0
+  SCC_BUS = 2
+  STEER_MSG = "LFA"
+  BUTTONS_TX_BUS = 2
+  SAFETY_PARAM = Seltos2027Base.EXTRA_SAFETY_PARAM
+  SAFETY_PARAM_SP = HyundaiSafetyFlagsSP.CANFD_ANGLE_STEERING | HyundaiSafetyFlagsSP.CCNC
+
+
 if __name__ == "__main__":
   unittest.main()

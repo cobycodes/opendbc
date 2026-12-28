@@ -17,8 +17,8 @@
 // Model IDs — passed via safety_param_sp bits [11:14]
 // These must stay in sync with HyundaiAngleSteeringModel in values.py
 enum {
-  HYUNDAI_ANGLE_MODEL_BASELINE = 0,             // fallback: uses KIA_SPORTAGE_HEV_2026 (most conservative)
-  HYUNDAI_ANGLE_MODEL_KIA_SPORTAGE_HEV_2026,    // 1 - baseline vehicle
+  HYUNDAI_ANGLE_MODEL_BASELINE = 0,             // fallback: uses KIA_SELTOS_2027 (most conservative)
+  HYUNDAI_ANGLE_MODEL_KIA_SPORTAGE_HEV_2026,    // 1
   HYUNDAI_ANGLE_MODEL_HYUNDAI_IONIQ_5_PE,        // 2
   HYUNDAI_ANGLE_MODEL_KIA_EV6_2025,              // 3
   HYUNDAI_ANGLE_MODEL_KIA_EV9,                   // 4
@@ -28,6 +28,7 @@ enum {
   HYUNDAI_ANGLE_MODEL_KIA_SORENTO_HEV_4TH_LFA2, // 8
   HYUNDAI_ANGLE_MODEL_GENESIS_GV70_E_2ND_GEN,    // 9
   HYUNDAI_ANGLE_MODEL_HYUNDAI_AZERA_HEV_7TH,     // 10
+  HYUNDAI_ANGLE_MODEL_KIA_SELTOS_2027,           // 11 - baseline vehicle
 
   HYUNDAI_ANGLE_MODEL_COUNT,  // must be last — used for bounds checking
 };
@@ -52,11 +53,11 @@ static const AngleSteeringParams *hyundai_get_angle_params(uint8_t model_id) {
   //
   // Values sourced from opendbc/car/hyundai/values.py CarSpecs definitions.
   static const AngleSteeringParams HYUNDAI_ANGLE_MODELS[] = {
-    // [0] BASELINE (fallback) — same as KIA_SPORTAGE_HEV_2026
+    // [0] BASELINE (fallback) — same as KIA_SELTOS_2027
     [HYUNDAI_ANGLE_MODEL_BASELINE] = {
-      .slip_factor = -0.0006085930193026732,
-      .steer_ratio = 13.7,
-      .wheelbase = 2.756,
+      .slip_factor = -0.000623524963315287,
+      .steer_ratio = 13.6,
+      .wheelbase = 2.69,
     },
 
     // [1] KIA_SPORTAGE_HEV_2026 — mass=1812, wb=2.756, sr=13.7
@@ -127,6 +128,13 @@ static const AngleSteeringParams *hyundai_get_angle_params(uint8_t model_id) {
       .slip_factor = -0.0005793721359940619,
       .steer_ratio = 13.5,
       .wheelbase = 2.895,
+    },
+
+    // [11] KIA_SELTOS_2027 — wb=2.69, sr=13.6
+    [HYUNDAI_ANGLE_MODEL_KIA_SELTOS_2027] = {
+      .slip_factor = -0.000623524963315287,
+      .steer_ratio = 13.6,
+      .wheelbase = 2.69,
     },
   };
   // const AngleSteeringParams *result_model;

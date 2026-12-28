@@ -427,6 +427,7 @@ typedef struct {
   bool hyundai_ccnc;
   bool hyundai_canfd_angle_steering;
   bool hyundai_canfd_lfa_alt_steer;
+  bool hyundai_canfd_lda_button_alt;
   uint8_t hyundai_canfd_angle_model_id;
 
   bool subaru_stop_and_go;
